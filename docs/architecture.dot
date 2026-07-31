@@ -1,0 +1,95 @@
+digraph ReplayShield {
+  graph [
+    rankdir=TB,
+    bgcolor="white",
+    pad="0.35",
+    nodesep="0.45",
+    ranksep="0.62",
+    splines=ortho,
+    fontname="Arial",
+    label="ReplayShield — Idempotent Transfer & Ledger Reconciliation Engine",
+    labelloc="t",
+    fontsize=24
+  ];
+
+  node [
+    shape=box,
+    style="rounded,filled",
+    fillcolor="#F8FAFC",
+    color="#334155",
+    penwidth=1.2,
+    fontname="Arial",
+    fontsize=11,
+    margin="0.18,0.12"
+  ];
+
+  edge [
+    color="#475569",
+    penwidth=1.1,
+    fontname="Arial",
+    fontsize=9,
+    arrowsize=0.75
+  ];
+
+  subgraph cluster_request {
+    label="Synchronous transfer path";
+    color="#CBD5E1";
+    style="rounded";
+    margin=18;
+
+    client [label="Banking Client\nor API Consumer", fillcolor="#E0F2FE"];
+    controller [label="Spring Boot REST API\nValidation + Problem Details", fillcolor="#DCFCE7"];
+    idem [label="Idempotency Gate\nPostgreSQL advisory transaction lock\nSHA-256 request fingerprint", fillcolor="#FEF3C7"];
+    orchestration [label="Transfer Orchestrator\nSingle ACID transaction", fillcolor="#DCFCE7"];
+    accountlock [label="Stable Account Locking\nPessimistic locks in UUID order", fillcolor="#FEF3C7"];
+    invariant [label="Domain Invariants\ncurrency match • sufficient funds\nsource ≠ destination", fillcolor="#FCE7F3"];
+
+    {rank=same; client; controller; idem;}
+    {rank=same; orchestration; accountlock; invariant;}
+
+    client -> controller [label="POST /api/v1/transfers\nIdempotency-Key"];
+    controller -> idem;
+    idem -> orchestration [label="new request\nor safe replay"];
+    orchestration -> accountlock;
+    accountlock -> invariant;
+  }
+
+  db [shape=cylinder, label="PostgreSQL\naccounts • transfers\nledger_entries • outbox_events", fillcolor="#EDE9FE", width=2.8, height=1.05];
+
+  subgraph cluster_async {
+    label="Reliable event delivery";
+    color="#CBD5E1";
+    style="rounded";
+    margin=18;
+
+    outbox [label="Outbox Dispatcher\nFOR UPDATE SKIP LOCKED", fillcolor="#DBEAFE"];
+    publisher [label="Domain Event Publisher\nLogging adapter; Kafka-ready", fillcolor="#DBEAFE"];
+    consumer [label="Audit / Notification\nConsumer", fillcolor="#E0F2FE"];
+
+    {rank=same; outbox; publisher; consumer;}
+    outbox -> publisher;
+    publisher -> consumer;
+  }
+
+  subgraph cluster_ops {
+    label="Operations and verification";
+    color="#CBD5E1";
+    style="rounded";
+    margin=18;
+
+    ops [label="Operations / Support", fillcolor="#E0F2FE"];
+    recon [label="Reconciliation API\nopening balance + ledger movement\nversus stored balance", fillcolor="#FCE7F3"];
+    actuator [label="Spring Boot Actuator\nhealth • metrics", fillcolor="#F1F5F9"];
+
+    {rank=same; ops; recon; actuator;}
+    ops -> recon [label="verify account"];
+    ops -> actuator [label="monitor"];
+  }
+
+  invariant -> db [label="atomic debit + credit\n2 ledger rows + outbox"];
+  db -> orchestration [label="commit / rollback", constraint=false];
+  db -> outbox [label="pending events"];
+  recon -> db [label="read balances + ledger", dir=both];
+
+  db -> recon [style=invis, weight=2];
+}
